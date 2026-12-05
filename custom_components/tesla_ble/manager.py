@@ -57,6 +57,7 @@ SEAT_COOL_FIELDS = {
 }
 
 CHARGING_ACTIVE_STATES = ("Charging", "Starting")
+PAIR_CONFIRMED_TEXT = "Pair: ok (confirmed by the vehicle)"
 # HA's total_increasing statistics only treat a drop below 90% of the previous
 # reading as a reset; smaller dips are meter jitter/revisions (see sensor/recorder.py).
 ENERGY_RESET_RATIO = 0.9
@@ -497,6 +498,9 @@ class TeslaBLEManager:
             self.paired = confirmed
             if confirmed and self._pairing_pending:
                 self._async_notify_paired()
+            if confirmed and (self.last_command or "").startswith("Pair: failed"):
+                # The car accepted the key after a Pair reply was lost; the failure is stale.
+                self.last_command = PAIR_CONFIRMED_TEXT
             self._async_update_pairing_issue()
 
     def _mark_paired(self) -> None:
@@ -965,6 +969,10 @@ class TeslaBLEManager:
                 if result.success:
                     self._mark_paired()
                     self._async_notify_paired()
+                elif self.paired:
+                    # The car already confirmed the key, so this late reply is stale.
+                    self._pairing_pending = False
+                    self.last_command = PAIR_CONFIRMED_TEXT
                 else:
                     self._pairing_pending = False
                     self._async_notify_pairing(

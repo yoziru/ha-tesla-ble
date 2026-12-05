@@ -8,6 +8,7 @@ license = "AGPL-3.0-only"
 [dependency-groups]
 dev = [
     "pytest-homeassistant-custom-component==0.13.375",
+    "pytest-cov==7.1.0",
     "bleak-retry-connector>=4.7.1",
     "tesla-ble==6.5.0",
     "ruff>=0.14",

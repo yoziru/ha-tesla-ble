@@ -26,6 +26,7 @@ import tesla_ble
 from .const import READ_UUID, WRITE_CHUNK_SIZE, WRITE_UUID
 
 if TYPE_CHECKING:
+    from bleak import BleakClient
     from bleak.backends.device import BLEDevice
     from homeassistant.core import HomeAssistant
 
@@ -113,7 +114,7 @@ class TeslaBleTransport:
         await self._dispose_client(client)
         _LOGGER.debug("Disconnected from %s", self._address)
 
-    async def _dispose_client(self, client: BleakClientWithServiceCache) -> None:
+    async def _dispose_client(self, client: BleakClient) -> None:
         with suppress(Exception):
             await client.stop_notify(READ_UUID)
         with suppress(Exception):
@@ -135,7 +136,7 @@ class TeslaBleTransport:
                     await client.write_gatt_char(WRITE_UUID, chunk, response=False)
                 except Exception as err:
                     _LOGGER.debug("GATT write failed; dropping connection", exc_info=True)
-                    self._handle_disconnected(client)
+                    self._release_client(client)
                     await self._dispose_client(client)
                     raise HomeAssistantError("Vehicle GATT write failed") from err
 
@@ -143,13 +144,28 @@ class TeslaBleTransport:
         if self._notify_callback is not None:
             self._notify_callback(bytes(data))
 
-    def _handle_disconnected(self, client: object) -> None:
-        if self._client is None or self._client is not client:
+    def _handle_disconnected(self, client: BleakClient) -> None:
+        """Bleak reports the link dropped, e.g. the vehicle closed it while idle."""
+        if not self._release_client(client):
             return
+        # The client still owns its D-Bus connection, and BlueZ keeps that
+        # connection's StartNotify session across the disconnect. Left open, BlueZ
+        # re-arms it on the next link alongside the new client's session, so every
+        # notification is delivered twice and message reassembly fails. Closing
+        # the client ends the stale session.
+        self._hass.async_create_background_task(
+            self._dispose_client(client), f"tesla_ble close {self._address} after link loss"
+        )
+
+    def _release_client(self, client: BleakClient) -> bool:
+        """Forget the active client; False if it is not the active one."""
+        if self._client is None or self._client is not client:
+            return False
         _LOGGER.debug("Disconnected from %s", self._address)
         self._client = None
         self._write_queue.clear()
         self._on_disconnect()
+        return True
 
 
 class HaBleAdapter(tesla_ble.BleAdapter):

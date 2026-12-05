@@ -94,6 +94,23 @@ async def test_failed_gatt_operation_disposes_client(hass, monkeypatch, failure)
     assert client.disconnect_count == 1
 
 
+async def test_link_loss_closes_client(hass, monkeypatch):
+    # A vehicle-side disconnect must still close the client: on BlueZ an open
+    # client keeps its notify session, which doubles notifications after reconnect.
+    client = Client()
+    link, disconnected = transport(hass, monkeypatch, client)
+    await link.connect()
+    client.is_connected = False
+    client.disconnected_callback(client)
+    assert not link.is_connected
+    disconnected.assert_called_once()
+    await hass.async_block_till_done()
+    assert client.disconnect_count == 1
+    await link.disconnect()
+    assert client.disconnect_count == 1
+    disconnected.assert_called_once()
+
+
 async def test_old_client_callbacks_cannot_disrupt_new_link(hass, monkeypatch):
     old = Client()
     link, disconnected = transport(hass, monkeypatch, old)

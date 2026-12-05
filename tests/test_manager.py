@@ -1842,6 +1842,44 @@ async def test_failed_pair_and_regenerated_key_stay_unpaired_on_reload(hass, sim
     assert not entry.runtime_data.paired
 
 
+@pytest.mark.parametrize("reply_lands_late", [False, True], ids=["failure_first", "failure_after_confirmation"])
+async def test_timed_out_pair_reply_never_reports_failure_once_the_car_enrolled_the_key(
+    hass, sim, monkeypatch, hass_storage, reply_lands_late
+):
+    """A Pair reply lost in transit must not leave a failure in Last command once the car accepts the key."""
+    from homeassistant.helpers import issue_registry as ir
+
+    from custom_components.tesla_ble.const import ISSUE_PAIRING_REQUIRED
+
+    timed_out = SimpleNamespace(
+        success=False,
+        skipped=False,
+        error_message="Max retries exceeded for Whitelist Add Key",
+        may_have_succeeded=True,
+    )
+    replies = []
+
+    def pair(vehicle, role, callback):
+        if reply_lands_late:
+            replies.append(callback)
+        else:
+            callback(timed_out)
+
+    monkeypatch.setattr(tesla_ble.Vehicle, "pair", pair)
+    entry, _ = await setup_entry(hass, sim, monkeypatch, hass_storage, with_key=False)
+    manager = entry.runtime_data
+    await manager.async_pair()
+
+    sim.set_paired(True)  # the car enrolls the key; the Pair reply is what goes missing
+    await settle_until(hass, lambda: manager.paired)
+    for callback in replies:
+        callback(timed_out)
+
+    assert manager.paired
+    assert manager.last_command == "Pair: ok (confirmed by the vehicle)"
+    assert not ir.async_get(hass).async_get_issue(DOMAIN, f"{ISSUE_PAIRING_REQUIRED}_{entry.entry_id}")
+
+
 async def test_regeneration_does_not_acknowledge_a_failed_save(hass, sim, monkeypatch, hass_storage):
     from homeassistant.exceptions import HomeAssistantError
     from homeassistant.helpers.storage import Store

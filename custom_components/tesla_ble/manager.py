@@ -668,6 +668,11 @@ class TeslaBLEManager:
 
     def _on_drive_state(self, state: dict[str, Any]) -> None:
         self.drive_state = state
+        # Logged so size-related reply faults can be matched to an active route.
+        _LOGGER.debug(
+            "Drive state reply: active route %s",
+            "present" if any(key.startswith("active_route_") for key in state) else "absent",
+        )
         if state.get("shift_state") in ("D", "R", "N"):
             self._record_genuine_activity()
         self._received_state("drive_state")

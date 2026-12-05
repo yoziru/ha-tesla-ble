@@ -102,7 +102,8 @@ class TeslaBleTransport:
                 self._client = None
             await self._dispose_client(client)
             raise
-        _LOGGER.debug("Connected to %s", self._address)
+        # Logged per connection so RESPONSE_MTU_EXCEEDED bursts can be matched to the link's MTU.
+        _LOGGER.debug("Connected to %s (ATT MTU %s)", self._address, getattr(client, "mtu_size", "unknown"))
 
     async def disconnect(self) -> None:
         client, self._client = self._client, None

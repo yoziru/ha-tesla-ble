@@ -42,4 +42,6 @@ jobs:
       - run: uv run --no-sync ruff check custom_components tests scripts
       - run: uv run --no-sync ruff format --check custom_components tests scripts
       - run: uv run --no-sync mypy
-      - run: uv run --no-sync pytest tests -q
+      - run: uv run --no-sync pytest tests -q --cov=custom_components/tesla_ble
+      - name: Coverage summary
+        run: uv run --no-sync coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"

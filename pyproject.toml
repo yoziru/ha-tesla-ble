@@ -10,7 +10,7 @@ dev = [
     "pytest-homeassistant-custom-component==0.13.375",
     "pytest-cov==7.1.0",
     "bleak-retry-connector>=4.7.1",
-    "tesla-ble==6.5.0",
+    "tesla-ble==6.6.1",
     "ruff>=0.14",
     "mypy>=2.4",
     # The bluetooth test fixtures import HA's usb component, which imports

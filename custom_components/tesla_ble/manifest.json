@@ -50,7 +50,7 @@
     "tesla_ble"
   ],
   "requirements": [
-    "tesla-ble==6.5.0"
+    "tesla-ble==6.6.1"
   ],
   "version": "1.1.12"
 }

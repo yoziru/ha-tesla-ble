@@ -1248,7 +1248,7 @@ dev = [
     { name = "pytest-homeassistant-custom-component", specifier = "==0.13.375" },
     { name = "ruff", specifier = ">=0.14" },
     { name = "serialx", specifier = "==1.15.1" },
-    { name = "tesla-ble", specifier = "==6.5.0" },
+    { name = "tesla-ble", specifier = "==6.6.1" },
 ]
 
 [[package]]
@@ -3134,22 +3134,22 @@ wheels = [
 
 [[package]]
 name = "tesla-ble"
-version = "6.5.0"
+version = "6.6.1"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/b7/f5/87e0b51e0c387870924ebd556661bab415a7f1608261f48b324c6b5fd3c5/tesla_ble-6.5.0.tar.gz", hash = "sha256:997688a80ec50e5bfcd757d806bbb4d76f12788dce22d5863191c6dda41ca347", size = 319463, upload-time = "2026-12-05T13:37:42.598Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/c3/79/9c5599427b9459d6a35df3122346826d7112b2c4429cfc7e2bbf0ababa27/tesla_ble-6.6.1.tar.gz", hash = "sha256:6a8e24f3f909295906dda7358a270a2e9953f9ebb3a699d4e9ad1e62f43ae62d", size = 328543, upload-time = "2026-12-07T11:18:55.44Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/6f/9e/5ae91bc7669088d938969a36c4e995dc5b17e71db693192c4019dacb26ef/tesla_ble-6.5.0-cp314-cp314-macosx_10_15_x86_64.whl", hash = "sha256:0d40dd07c3b50f511b8d03b3d1dc41a09e23fe040954e8cde69fbb77ab6d9323", size = 605116, upload-time = "2026-12-05T13:37:24.607Z" },
-    { url = "https://files.pythonhosted.org/packages/26/26/f82bbd89e3aaa69ace9db19d38be54c9cdda9fb442f9d93979e1c48a632b/tesla_ble-6.5.0-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:b4ee32907cb581757aee0dc6f7cfd3026236749cf98b921234f84de5451aa225", size = 567450, upload-time = "2026-12-05T13:37:25.967Z" },
-    { url = "https://files.pythonhosted.org/packages/17/78/0ffc576780d6b61fdaaaef95205774d1ef7fa269e5a420bf545f2e84557f/tesla_ble-6.5.0-cp314-cp314-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:9f07f371c0e100c1c037a53042fa5b356f6a167a07aebe50ff2dd0f180988de3", size = 624433, upload-time = "2026-12-05T13:37:27.616Z" },
-    { url = "https://files.pythonhosted.org/packages/4b/9e/e0632dc0c43832b98c313edbb0360a41818671f80be776847b1a5b9e1ee8/tesla_ble-6.5.0-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:8c0e66edf40787c5f9ae670f551ce130e4a5ed894f25734bcc7165f61394c9c4", size = 667630, upload-time = "2026-12-05T13:37:29.233Z" },
-    { url = "https://files.pythonhosted.org/packages/c3/b2/aa6678fb3d7169df65aca30c2bd34637ee0ab985255edf3b66786d6e316e/tesla_ble-6.5.0-cp314-cp314-musllinux_1_2_aarch64.whl", hash = "sha256:3a75531199cbbd42d928466cb2f397b86ed140f531789f6b73630861cca5f120", size = 1632796, upload-time = "2026-12-05T13:37:30.63Z" },
-    { url = "https://files.pythonhosted.org/packages/da/64/3bcaaefd110868339b635856c80e42796492d7b630a856f2bc3adc66531b/tesla_ble-6.5.0-cp314-cp314-musllinux_1_2_x86_64.whl", hash = "sha256:be2449f1902d02b27e9d5b094922b6864d557a349447230b7de7b1467485cc1b", size = 1717843, upload-time = "2026-12-05T13:37:32.119Z" },
-    { url = "https://files.pythonhosted.org/packages/17/55/eab29a341d5c16ca908c1828bde3b1a931f805f29d78c59ac90b320e4a19/tesla_ble-6.5.0-cp315-cp315-macosx_10_15_x86_64.whl", hash = "sha256:257f599a712c95efce76acb9676c69514ed402343f1c33868c36e392d7da1169", size = 605126, upload-time = "2026-12-05T13:37:33.794Z" },
-    { url = "https://files.pythonhosted.org/packages/f1/00/cb36f794b936832c3238142dd19309dfd8c79431482c3dd53bef5b5e3e77/tesla_ble-6.5.0-cp315-cp315-macosx_11_0_arm64.whl", hash = "sha256:ced1ae3f1afab2667ea4f3676c384786af0b18e2aa16b13b8796b453d9be5a8e", size = 567448, upload-time = "2026-12-05T13:37:35.329Z" },
-    { url = "https://files.pythonhosted.org/packages/ba/33/e6e49d6af59811dfefd795b80ab78193cb37f00195646d5c27075e1f6e43/tesla_ble-6.5.0-cp315-cp315-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:b8af299bd929b897bb56ea196a7a2807248d326e419f78f22457f0ca437a5c18", size = 624434, upload-time = "2026-12-05T13:37:37.019Z" },
-    { url = "https://files.pythonhosted.org/packages/af/46/49ccaba368913110fa7046707f4c278e13fd7f55bebf31c1f4988cec1828/tesla_ble-6.5.0-cp315-cp315-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:cb11286aa87c49d9b1d84a71a5819b4b45daba1d52223c723aa24f89251ba836", size = 667632, upload-time = "2026-12-05T13:37:38.389Z" },
-    { url = "https://files.pythonhosted.org/packages/06/be/181399139b5d2e0697f62269869a88f5ffaef30cf51eb61138d3fe6ef375/tesla_ble-6.5.0-cp315-cp315-musllinux_1_2_aarch64.whl", hash = "sha256:38a61d873fc6412ab6f7fa7563266fc924ee60939715675b9663fc99b0e6c8d5", size = 1632809, upload-time = "2026-12-05T13:37:39.909Z" },
-    { url = "https://files.pythonhosted.org/packages/8b/1b/c84ecf761c80d7722df8d8fcb0c97ee12e9038cac9a9955b04c8b3440347/tesla_ble-6.5.0-cp315-cp315-musllinux_1_2_x86_64.whl", hash = "sha256:c8673d9690ffaf66c22395ead178f47feaf4eaa9c978b037a34419e6f44f9909", size = 1717845, upload-time = "2026-12-05T13:37:41.31Z" },
+    { url = "https://files.pythonhosted.org/packages/f8/4e/46e472ca69b8fe7e75cd0d0dc987eb8ea367ce25795bfac749989500c2b5/tesla_ble-6.6.1-cp314-cp314-macosx_10_15_x86_64.whl", hash = "sha256:67f921a8ec4ea172d7b340d26aaf030f552ef5a19bf93f9cf1c5e829f0a7569e", size = 606057, upload-time = "2026-12-07T11:18:38.525Z" },
+    { url = "https://files.pythonhosted.org/packages/64/a9/23dc8136960f0941ce599e122a63eddba5892860844f715262c74dae5429/tesla_ble-6.6.1-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:13b7855de30e109df21b79c7cb4ea195640b6a888c560f8194697dd059ef4ebe", size = 567890, upload-time = "2026-12-07T11:18:39.714Z" },
+    { url = "https://files.pythonhosted.org/packages/ad/37/58e059437b5a7317badbced61dd5a593356ffb8721a5634915dd78cfcf37/tesla_ble-6.6.1-cp314-cp314-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:52213fec3e8f39980dd0bac7144f9e0a4ed343c4907eaee1dce94286d08fba4c", size = 624025, upload-time = "2026-12-07T11:18:40.968Z" },
+    { url = "https://files.pythonhosted.org/packages/34/11/bba7a620c3931771186088558765057b206e2a6c267d45dcac43c96c17e3/tesla_ble-6.6.1-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:fe30e3574c54c7f3c49c6c507bb49d64939446dd1311d930cc9781feb4384d51", size = 667580, upload-time = "2026-12-07T11:18:42.344Z" },
+    { url = "https://files.pythonhosted.org/packages/fb/57/b51e57873e742671a06c2c59c605298263174eae2042ccef25345ade5449/tesla_ble-6.6.1-cp314-cp314-musllinux_1_2_aarch64.whl", hash = "sha256:6ff9fac0e5b2eb1db0e8619378d228beec4016296ffd77e8c4984c62cfaf10c1", size = 1632209, upload-time = "2026-12-07T11:18:43.779Z" },
+    { url = "https://files.pythonhosted.org/packages/ea/84/24280f1dc6ce2ba71600928dc0b74e55e73e135a51eccc0cb2f7074dbf0a/tesla_ble-6.6.1-cp314-cp314-musllinux_1_2_x86_64.whl", hash = "sha256:1835c5f442d49eabd5bd2853d5e26b5119cfaf9388f84b38f7a2ad0fe8a0fa8a", size = 1718887, upload-time = "2026-12-07T11:18:45.197Z" },
+    { url = "https://files.pythonhosted.org/packages/8b/76/c077c580c0e4ddc74b1a16597e2e91c86b99b03ca664a0a5553ce73b86f4/tesla_ble-6.6.1-cp315-cp315-macosx_10_15_x86_64.whl", hash = "sha256:f7ed3fb17dea0eebfe0a691f7923d325e5741a67975d860b8e294a30d3cdebd7", size = 606064, upload-time = "2026-12-07T11:18:46.618Z" },
+    { url = "https://files.pythonhosted.org/packages/17/8b/b6985d10c9a69d5b561e7b274a31e641e740e97a06c4efb5850b56c03e77/tesla_ble-6.6.1-cp315-cp315-macosx_11_0_arm64.whl", hash = "sha256:3605f7ca817fe44424706ecd2232b08b67a19162828b41235b967bb4e8d1c60a", size = 567893, upload-time = "2026-12-07T11:18:48.188Z" },
+    { url = "https://files.pythonhosted.org/packages/1f/af/125ab133c5aba95c358be50a3ab3e8919787cbb09afdb4f85f9ab0469e45/tesla_ble-6.6.1-cp315-cp315-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:198aa1cd3a6ba8ca16451656ebeef7070ae1ed9ba6411d68c40940433c43b269", size = 624027, upload-time = "2026-12-07T11:18:49.615Z" },
+    { url = "https://files.pythonhosted.org/packages/eb/78/591a9c76f809e924893782369507a9a018b664ee327cbe7bd2ae272b4a39/tesla_ble-6.6.1-cp315-cp315-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:c94bd7960987103335d6ea046c8d223c673baf5252b5f0c3f7a5501c938e86c8", size = 667575, upload-time = "2026-12-07T11:18:51.096Z" },
+    { url = "https://files.pythonhosted.org/packages/5a/3d/b0fb406a56cf56700525f49b47ad34ca2943096635f037553b72d9eb0de8/tesla_ble-6.6.1-cp315-cp315-musllinux_1_2_aarch64.whl", hash = "sha256:55b5b5b21f2295c8d8bbc77b54007b4eca2e96feebf94f4503bb391d843f3f0e", size = 1632217, upload-time = "2026-12-07T11:18:52.673Z" },
+    { url = "https://files.pythonhosted.org/packages/49/05/d58723c8041089bafec94f0a9d05e71d7e0b87dadc2df8ca8e07f117c208/tesla_ble-6.6.1-cp315-cp315-musllinux_1_2_x86_64.whl", hash = "sha256:eacb3d1486204cc6d7034efc78934adabde32bc6c5a574b4c37f065eb51ca863", size = 1718897, upload-time = "2026-12-07T11:18:54.151Z" },
 ]
 
 [[package]]

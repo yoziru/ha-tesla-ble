@@ -34,6 +34,7 @@ import tesla_ble
 from .const import ROLE_LABELS, TeslaBLEConfigEntry
 from .entity import TeslaBLEEntity, async_add_supported_entities
 from .manager import TeslaBLEManager, charger_power_w
+from .precondition import async_setup_precondition
 
 CHARGING_STATE_OPTIONS = [
     "Unknown",
@@ -409,6 +410,7 @@ async def async_setup_entry(
     async_add_entities(
         TeslaSensor(manager, description) for description in SENSOR_DESCRIPTIONS if not description.supported_by
     )
+    async_add_entities(async_setup_precondition(manager))
     async_add_supported_entities(
         manager,
         async_add_entities,

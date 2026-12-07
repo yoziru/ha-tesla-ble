@@ -5,3 +5,85 @@ cancel_software_update:
     entity:
       integration: tesla_ble
       domain: update
+set_precondition_schedule:
+  name: Set precondition schedule
+  description: Add a precondition schedule (Tesla app → Schedule), or replace the one with the same schedule ID. The car uses its current climate settings. Returns the schedule ID, whether the car confirmed it, and the car's schedules.
+  target:
+    entity:
+      integration: tesla_ble
+      domain: sensor
+  fields:
+    time:
+      name: Ready by
+      description: Time the cabin should be ready.
+      required: true
+      selector:
+        time:
+    days:
+      name: Days
+      description: Days of the week. For a one-time schedule, the day it runs.
+      default: [sun, mon, tue, wed, thu, fri, sat]
+      selector:
+        select:
+          multiple: true
+          options:
+            - {label: Sunday, value: sun}
+            - {label: Monday, value: mon}
+            - {label: Tuesday, value: tue}
+            - {label: Wednesday, value: wed}
+            - {label: Thursday, value: thu}
+            - {label: Friday, value: fri}
+            - {label: Saturday, value: sat}
+    one_time:
+      name: One time
+      description: Run once instead of every week.
+      default: false
+      selector:
+        boolean:
+    enabled:
+      name: Enabled
+      default: true
+      selector:
+        boolean:
+    schedule_id:
+      name: Schedule ID
+      description: ID of the schedule to replace. Omit to add a new one.
+      selector:
+        number:
+          min: 1
+          max: 9999999999
+          mode: box
+    latitude:
+      name: Latitude
+      description: Where the schedule applies. Set with longitude, or omit both to use the Home Assistant home location.
+      selector:
+        number:
+          min: -90
+          max: 90
+          step: any
+          mode: box
+    longitude:
+      name: Longitude
+      description: Set with latitude, or omit both to use the Home Assistant home location.
+      selector:
+        number:
+          min: -180
+          max: 180
+          step: any
+          mode: box
+remove_precondition_schedule:
+  name: Remove precondition schedule
+  description: Remove a precondition schedule by its schedule ID. Returns whether the car confirmed the removal, and the car's remaining schedules.
+  target:
+    entity:
+      integration: tesla_ble
+      domain: sensor
+  fields:
+    schedule_id:
+      name: Schedule ID
+      required: true
+      selector:
+        number:
+          min: 1
+          max: 9999999999
+          mode: box

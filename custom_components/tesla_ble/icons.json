@@ -1,6 +1,8 @@
 {
   "services": {
-    "cancel_software_update": "mdi:calendar-remove"
+    "cancel_software_update": "mdi:calendar-remove",
+    "set_precondition_schedule": "mdi:calendar-clock",
+    "remove_precondition_schedule": "mdi:calendar-remove"
   },
   "entity": {
     "binary_sensor": {

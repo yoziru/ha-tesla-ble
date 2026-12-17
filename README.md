@@ -13,6 +13,8 @@ near the car. No custom ESPHome vehicle component is required.
   odometer, doors, locks, sleep state, estimated AC Energy, and battery Energy added.
 - **Controls:** locks, charging, charge limit/current, climate, fitted seat
   heating/cooling, trunk/frunk, charge port, windows, lights, and horn.
+- **Media:** what is playing, the source and volume, with play/pause, track
+  skip and volume controls.
 - **Bluetooth presence:** know when the car is nearby—not GPS tracking.
 - **Auto-discovery:** nearby cars appear in HA, ready to add and pair.
 - **Sleep-friendly polling:** automatic updates do not deliberately wake the car.
@@ -192,6 +194,14 @@ gets stale.
   is **Unknown** because BLE does not report it. The
   `tesla_ble.cancel_software_update` action can cancel a schedule/download,
   not an installation already running.
+- **Media** reads the car's audio state with each automatic infotainment poll,
+  so it follows the same no-wake cadence and is not live; a media command reads
+  it back, even while polling is paused. Disable the entity to skip these reads.
+  The car has one play/pause toggle: play and pause send it only when a current
+  reading says it is needed, reading the car first if the last one is old.
+  There is no command to change the source. Volume commands accept 0–10,
+  slightly below the car's reported maximum. Media readings are not kept across
+  restarts, and downloaded diagnostics redact the title and artist.
 - Some diagnostic and pairing entities are disabled by default. Enable them
   on the device's entity page when needed.
 

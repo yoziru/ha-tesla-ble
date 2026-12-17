@@ -189,6 +189,11 @@
         "name": "Charge port latch"
       }
     },
+    "media_player": {
+      "media": {
+        "name": "Media"
+      }
+    },
     "number": {
       "charge_amps": {
         "name": "Charging amps"

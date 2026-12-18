@@ -57,6 +57,11 @@ SEAT_COOL_FIELDS = {
 }
 
 CHARGING_ACTIVE_STATES = ("Charging", "Starting")
+# Absolute volume commands accept 0-10 (vehicle-command SetVolume); the car may
+# report a slightly higher audio_volume_max.
+MEDIA_VOLUME_COMMAND_MAX = 10.0
+# How long play/pause waits for a fresh media reading before deciding.
+MEDIA_READ_TIMEOUT_SECONDS = 20
 PAIR_CONFIRMED_TEXT = "Pair: ok (confirmed by the vehicle)"
 # HA's total_increasing statistics only treat a drop below 90% of the previous
 # reading as a reset; smaller dips are meter jitter/revisions (see sensor/recorder.py).
@@ -78,14 +83,21 @@ REFRESH_COOLDOWN_SECONDS = 660
 
 # Infotainment data arrives on the current poll cadence; the vehicle status
 # arrives from VCSEC, and update state only refreshes on demand.
-INFOTAINMENT_STATES = (
+INFOTAINMENT_POLL_STATES = (
     "charge_state",
     "climate_state",
     "closures_state",
     "drive_state",
     "tire_pressure_state",
 )
+# The library keeps media out of infotainment_poll(), so it is a separate read
+# that only runs while the media player entity is enabled.
+MEDIA_STATE = "media_state"
+INFOTAINMENT_STATES = (*INFOTAINMENT_POLL_STATES, MEDIA_STATE)
 TELEMETRY_STATES = ("vehicle_status", "software_update_state", *INFOTAINMENT_STATES)
+# What was playing before a restart is not useful cached data, and it is
+# listening history, so media readings are kept in memory only.
+PERSISTED_STATES = tuple(state for state in TELEMETRY_STATES if state != MEDIA_STATE)
 POLL_STATE_NAMES = {
     "VCSEC Poll": "vehicle_status",
     "Charge State Poll": "charge_state",
@@ -93,6 +105,7 @@ POLL_STATE_NAMES = {
     "Drive State Poll": "drive_state",
     "Closures State Poll": "closures_state",
     "Tire Pressure Poll": "tire_pressure_state",
+    "Media State Poll": MEDIA_STATE,
     "Software Update Poll": "software_update_state",
 }
 
@@ -143,11 +156,15 @@ class TeslaBLEManager:
         self.closures_state: dict[str, Any] = {}
         self.tire_pressure_state: dict[str, Any] = {}
         self.software_update_state: dict[str, Any] = {}
+        self.media_state: dict[str, Any] = {}
         self.last_command: str | None = None
         self.connected = False
         self.rssi: int | None = None
         self.polling = True
         self.capabilities: set[str] = set()
+        self._media_reads_enabled = False
+        self._media_refresh_pending = False
+        self._media_waiters: list[asyncio.Future[None]] = []
 
         self._listeners: list[Callable[[], None]] = []
         self._last_activity = 0.0
@@ -223,7 +240,7 @@ class TeslaBLEManager:
             try:
                 observations = json.loads(saved)
                 restored = {}
-                for state in TELEMETRY_STATES:
+                for state in PERSISTED_STATES:
                     if state not in observations:
                         continue
                     observation = observations[state]
@@ -297,6 +314,7 @@ class TeslaBLEManager:
         self._vehicle.set_tire_pressure_state_callback(self._on_tire_pressure_state)
         self._vehicle.set_closures_state_callback(self._on_closures_state)
         self._vehicle.set_software_update_state_callback(self._on_software_update_state)
+        self._vehicle.set_media_state_callback(self._on_media_state)
         self._vehicle.set_key_not_paired_callback(self._on_key_not_paired)
         self._vehicle.set_poll_result_callback(self._on_poll_result)
 
@@ -321,6 +339,7 @@ class TeslaBLEManager:
 
     async def async_shutdown(self) -> None:
         self._stopped = True
+        self._resolve_media_waiters(HomeAssistantError("Tesla BLE integration is unloaded"))
         async with self._shutdown_lock:
             await self._async_shutdown()
 
@@ -482,6 +501,7 @@ class TeslaBLEManager:
                 {
                     key: {"observed_at": observed_at.isoformat(), "data": getattr(self, key)}
                     for key, observed_at in self.state_observed_at.items()
+                    if key in PERSISTED_STATES
                 }
             ).encode(),
         )
@@ -608,6 +628,12 @@ class TeslaBLEManager:
                 error=result.error_message,
                 completed_at=dt_util.utcnow().isoformat(),
             )
+            if state == MEDIA_STATE and not result.success:
+                self._resolve_media_waiters(
+                    HomeAssistantError(
+                        f"The car did not report its media state ({result.error_message or result.outcome})"
+                    )
+                )
 
     def _on_charge_state(self, state: dict[str, Any]) -> None:
         session_energy = state.get("charge_energy_added")
@@ -712,6 +738,61 @@ class TeslaBLEManager:
     def _on_software_update_state(self, state: dict[str, Any]) -> None:
         self.software_update_state = state
         self._received_state("software_update_state")
+
+    def _on_media_state(self, state: dict[str, Any]) -> None:
+        self.media_state = state
+        self._received_state(MEDIA_STATE)
+        self._resolve_media_waiters()
+
+    def _resolve_media_waiters(self, error: Exception | None = None) -> None:
+        waiters, self._media_waiters = self._media_waiters, []
+        for waiter in waiters:
+            if waiter.done():
+                continue
+            if error is None:
+                waiter.set_result(None)
+            else:
+                waiter.set_exception(error)
+
+    async def async_read_media_state(self) -> None:
+        """Read the media state now and wait for the car's answer.
+
+        Play and pause decide from the playback status, so they must not act
+        on an old reading. The lock is released while waiting, so ticks keep
+        driving the library.
+        """
+        if self._key_rejected:
+            raise HomeAssistantError("Pairing required. Reauthenticate Tesla BLE in Settings → Devices & services")
+        waiter: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        self._media_waiters.append(waiter)
+        try:
+            async with self._work():
+                await self._async_ensure_connected()
+                self._last_activity = time.monotonic()
+                wake_policy = (
+                    tesla_ble.WakePolicy.WAKE_IF_NEEDED if self.can_wake else tesla_ble.WakePolicy.NO_WAKE_SKIP
+                )
+                self._poll_attempts[MEDIA_STATE] = {"outcome": "pending"}
+                self._vehicle.media_state_poll(wake_policy)
+                await self._transport.async_flush()
+            async with asyncio.timeout(MEDIA_READ_TIMEOUT_SECONDS):
+                await waiter
+        except TimeoutError as err:
+            raise HomeAssistantError("The car did not report its media state in time; try again") from err
+        finally:
+            if waiter in self._media_waiters:
+                self._media_waiters.remove(waiter)
+
+    def async_enable_media_reads(self) -> Callable[[], None]:
+        """Read media state with the infotainment polls until the returned callback runs."""
+        self._media_reads_enabled = True
+        self._media_refresh_pending = True
+
+        def disable() -> None:
+            self._media_reads_enabled = False
+            self._media_refresh_pending = False
+
+        return disable
 
     def _on_notify(self, data: bytes) -> None:
         if self._stopped or self._vehicle is None or not self.connected:
@@ -897,7 +978,10 @@ class TeslaBLEManager:
         return decision
 
     async def _async_handle_polls(self) -> None:
-        if not self.polling or self._key_rejected or self._vehicle.pending_command_count:
+        if self._key_rejected or self._vehicle.pending_command_count:
+            return
+        if not self.polling:
+            await self._async_read_back_media()
             return
         now = time.monotonic()
         now_ms = monotonic_ms()
@@ -906,7 +990,8 @@ class TeslaBLEManager:
         infotainment_due = not self._poll_decision["asleep"] and (
             self._refresh_pending or self._poll_policy.should_poll(now_ms, decision["interval_ms"])
         )
-        if not (vcsec_due or infotainment_due):
+        media_due = self._media_refresh_pending and not self._poll_decision["asleep"]
+        if not (vcsec_due or infotainment_due or media_due):
             return
 
         if not self._transport.is_connected:
@@ -922,15 +1007,31 @@ class TeslaBLEManager:
             self._poll_attempts["vehicle_status"] = {"outcome": "pending"}
             self._vehicle.vcsec_poll(tesla_ble.WakePolicy.NO_WAKE_SKIP)
             self._next_vcsec_poll = now + self.vcsec_poll_interval
-        if (infotainment_due or self._refresh_pending) and (
-            self.state_fresh("vehicle_status") and self.vehicle_status.get("asleep") is False
-        ):
+        awake = self.state_fresh("vehicle_status") and self.vehicle_status.get("asleep") is False
+        infotainment_sent = False
+        if (infotainment_due or self._refresh_pending) and awake:
             self._last_poll_error = None
-            self._poll_attempts.update({state: {"outcome": "pending"} for state in INFOTAINMENT_STATES})
+            self._poll_attempts.update({state: {"outcome": "pending"} for state in INFOTAINMENT_POLL_STATES})
             self._vehicle.infotainment_poll(tesla_ble.WakePolicy.NO_WAKE_SKIP)
             self._poll_policy.on_poll(now_ms)
+            infotainment_sent = True
+        if self._media_reads_enabled and awake and (infotainment_sent or self._media_refresh_pending):
+            self._poll_attempts[MEDIA_STATE] = {"outcome": "pending"}
+            self._vehicle.media_state_poll(tesla_ble.WakePolicy.NO_WAKE_SKIP)
         self._refresh_pending = False
+        self._media_refresh_pending = False
         await self._transport.async_flush()
+
+    async def _async_read_back_media(self) -> None:
+        """While polling is paused, still read back the result of a media command."""
+        if not self._media_refresh_pending:
+            return
+        self._media_refresh_pending = False
+        awake = self.state_fresh("vehicle_status") and self.vehicle_status.get("asleep") is False
+        if self._media_reads_enabled and awake and self._transport.is_connected:
+            self._poll_attempts[MEDIA_STATE] = {"outcome": "pending"}
+            self._vehicle.media_state_poll(tesla_ble.WakePolicy.NO_WAKE_SKIP)
+            await self._transport.async_flush()
 
     async def _async_handle_idle_disconnect(self) -> None:
         if not self._transport.is_connected:
@@ -944,12 +1045,20 @@ class TeslaBLEManager:
     # Commands
     # ------------------------------------------------------------------
 
-    def _make_result_callback(self, name: str) -> Callable[[tesla_ble.CommandResult], None]:
+    def _make_result_callback(
+        self, name: str, *, refresh_media: bool = False
+    ) -> Callable[[tesla_ble.CommandResult], None]:
         def callback(result: tesla_ble.CommandResult) -> None:
             if result.success:
                 text = f"{name}: ok"
                 if name not in ("Pair", "Regenerate Key"):
                     self._record_genuine_activity()
+                if refresh_media:
+                    # The reading no longer describes the car; play/pause must read again.
+                    self._state_received_at.pop(MEDIA_STATE, None)
+                    if self._media_reads_enabled:
+                        # Read the result back on the next tick, not from inside the library's callback.
+                        self._media_refresh_pending = True
             elif result.skipped:
                 text = f"{name}: skipped"
             else:
@@ -960,6 +1069,9 @@ class TeslaBLEManager:
                     else:
                         error = "Vehicle denied this action. Check the key's permissions in the car"
                     _LOGGER.debug("Vehicle permission error for %s: %s", name, result.error_message)
+                elif "USER_NOT_PRESENT" in error.upper():
+                    # Media controls, for one, are refused while nobody is in the car.
+                    error = "The car accepts this only while someone is inside"
                 text = f"{name}: failed ({error})"
                 if result.may_have_succeeded:
                     text += "; outcome unknown"
@@ -991,6 +1103,7 @@ class TeslaBLEManager:
         action: Callable[[Callable], None],
         *,
         required_access: Literal["vehicle", "charging", "wake"] = "vehicle",
+        refresh_media: bool = False,
     ) -> None:
         """Check access before connecting; unclassified actions require vehicle controls."""
         if self._key_rejected:
@@ -1010,7 +1123,7 @@ class TeslaBLEManager:
             self._last_activity = time.monotonic()
             self.last_command = f"{name}: pending"
             self._notify()
-            action(self._make_result_callback(name))
+            action(self._make_result_callback(name, refresh_media=refresh_media))
             await self._transport.async_flush()
 
     async def async_pair(self) -> None:
@@ -1047,6 +1160,8 @@ class TeslaBLEManager:
             wake_policy = tesla_ble.WakePolicy.WAKE_IF_NEEDED if self.can_wake else tesla_ble.WakePolicy.NO_WAKE_SKIP
             self._vehicle.infotainment_poll(wake_policy)
             self._vehicle.software_update_poll(wake_policy)
+            if self._media_reads_enabled:
+                self._vehicle.media_state_poll(wake_policy)
             self._poll_policy.on_poll(monotonic_ms())
             self._refresh_pending = False
             self._next_vcsec_poll = time.monotonic() + self.vcsec_poll_interval
@@ -1160,6 +1275,31 @@ class TeslaBLEManager:
             "Sentry On" if enable else "Sentry Off",
             lambda cb: self._vehicle.set_sentry_mode(enable, cb),
         )
+
+    async def async_media_toggle_playback(self) -> None:
+        await self.async_command(
+            "Media Play/Pause", lambda cb: self._vehicle.media_toggle_playback(cb), refresh_media=True
+        )
+
+    async def async_media_next_track(self) -> None:
+        await self.async_command("Media Next Track", lambda cb: self._vehicle.media_next_track(cb), refresh_media=True)
+
+    async def async_media_previous_track(self) -> None:
+        await self.async_command(
+            "Media Previous Track", lambda cb: self._vehicle.media_previous_track(cb), refresh_media=True
+        )
+
+    async def async_media_volume_up(self) -> None:
+        await self.async_command("Volume Up", lambda cb: self._vehicle.media_volume_up(cb), refresh_media=True)
+
+    async def async_media_volume_down(self) -> None:
+        await self.async_command("Volume Down", lambda cb: self._vehicle.media_volume_down(cb), refresh_media=True)
+
+    async def async_set_media_volume(self, level: float) -> None:
+        """Set the absolute volume on the car's 0-10 command scale."""
+        if not 0 <= level <= MEDIA_VOLUME_COMMAND_MAX:
+            raise HomeAssistantError(f"Volume must be between 0 and {MEDIA_VOLUME_COMMAND_MAX:g}")
+        await self.async_command("Set Volume", lambda cb: self._vehicle.set_media_volume(level, cb), refresh_media=True)
 
     async def async_regenerate_key(self) -> None:
         async with self._work():

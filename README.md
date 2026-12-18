@@ -199,7 +199,9 @@ gets stale.
   it back, even while polling is paused. Disable the entity to skip these reads.
   The car has one play/pause toggle: play and pause send it only when a current
   reading says it is needed, reading the car first if the last one is old.
-  There is no command to change the source. Volume commands accept 0–10,
+  The car refuses media commands while nobody is inside (they fail with
+  "only while someone is inside"); readings work either way. There is no
+  command to change the source. Volume commands accept 0–10,
   slightly below the car's reported maximum. Media readings are not kept across
   restarts, and downloaded diagnostics redact the title and artist.
 - Some diagnostic and pairing entities are disabled by default. Enable them

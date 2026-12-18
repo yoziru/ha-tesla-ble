@@ -1069,6 +1069,9 @@ class TeslaBLEManager:
                     else:
                         error = "Vehicle denied this action. Check the key's permissions in the car"
                     _LOGGER.debug("Vehicle permission error for %s: %s", name, result.error_message)
+                elif "USER_NOT_PRESENT" in error.upper():
+                    # Media controls, for one, are refused while nobody is in the car.
+                    error = "The car accepts this only while someone is inside"
                 text = f"{name}: failed ({error})"
                 if result.may_have_succeeded:
                     text += "; outcome unknown"

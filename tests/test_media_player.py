@@ -213,6 +213,23 @@ async def test_play_and_pause_read_an_old_status_first(hass, sim, monkeypatch, h
     assert manager.state_fresh(MEDIA_STATE)
 
 
+async def test_media_command_refused_while_nobody_is_inside(hass, sim, monkeypatch, hass_storage):
+    """Seen on a 2020 Model 3: media commands fail with user_not_present in an empty car."""
+    entry, _ = await setup_entry(hass, sim, monkeypatch, hass_storage)
+    manager = entry.runtime_data
+    await settle_until(hass, lambda: MEDIA_STATE in manager.state_observed_at)
+    manager._on_media_state(dict(PLAYING))
+    result = SimpleNamespace(
+        success=False,
+        skipped=False,
+        error_message="Infotainment action failed: user_not_present",
+        may_have_succeeded=False,
+    )
+    manager._make_result_callback("Set Volume", refresh_media=True)(result)
+    assert manager.last_command == "Set Volume: failed (The car accepts this only while someone is inside)"
+    assert manager.state_fresh(MEDIA_STATE)  # nothing changed, so the reading still holds
+
+
 async def test_media_reading_is_not_restored_after_restart(hass, sim, monkeypatch, hass_storage):
     entry, _ = await setup_entry(hass, sim, monkeypatch, hass_storage)
     manager = entry.runtime_data

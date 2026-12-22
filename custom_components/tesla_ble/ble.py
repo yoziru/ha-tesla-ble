@@ -120,9 +120,21 @@ class TeslaBleTransport:
         with suppress(Exception):
             await client.disconnect()
 
+    def _write_chunk_size(self) -> int:
+        #Prefer negotiated ATT MTU payload; fall back to the safe default.
+        client = self._client
+        if client is None:
+            return WRITE_CHUNK_SIZE
+        mtu = getattr(client, "mtu_size", None)
+        if not isinstance(mtu, int) or mtu <= 3:
+            return WRITE_CHUNK_SIZE
+        # ATT write payload = MTU − 3 (opcode + handle)
+        return max(WRITE_CHUNK_SIZE, mtu - 3)
+
     def queue_write(self, data: bytes) -> None:
-        for offset in range(0, len(data), WRITE_CHUNK_SIZE):
-            self._write_queue.append(data[offset : offset + WRITE_CHUNK_SIZE])
+        chunk_size = self._write_chunk_size()
+        for offset in range(0, len(data), chunk_size):
+            self._write_queue.append(data[offset : offset + chunk_size])
 
     async def async_flush(self) -> None:
         async with self._write_lock:

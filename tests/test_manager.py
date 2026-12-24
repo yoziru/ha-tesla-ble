@@ -1933,3 +1933,12 @@ async def test_diagnostics_redact_identifiers(hass, sim, monkeypatch, hass_stora
     assert diagnostics["entry"]["data"]["vin"] == "**REDACTED**"
     assert diagnostics["entry"]["data"]["address"] == "**REDACTED**"
     assert diagnostics["connection"]["address"] == "**REDACTED**"
+
+
+async def test_unchanged_tracker_is_not_rewritten_on_ticks(hass, sim, monkeypatch, hass_storage):
+    entry, _ = await setup_entry(hass, sim, monkeypatch, hass_storage)
+    await settle(hass)
+    entity_id = er.async_get(hass).async_get_entity_id("device_tracker", DOMAIN, f"{VIN}_tracker")
+    before = hass.states.get(entity_id).last_updated
+    entry.runtime_data._notify()
+    assert hass.states.get(entity_id).last_updated == before

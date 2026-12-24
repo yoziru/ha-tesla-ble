@@ -120,6 +120,7 @@ class TeslaBLEConfigFlow(ConfigFlow, domain=DOMAIN):
         # The address identifies the vehicle until its VIN is known. HA needs a
         # unique ID on the flow for "Ignore" to work on the discovery card.
         await self.async_set_unique_id(discovery_info.address, raise_on_progress=False)
+        self._abort_if_unique_id_configured()  # an ignored discovery stays ignored
         self.context["title_placeholders"] = {"name": discovery_info.name or "Tesla vehicle"}
         return await self.async_step_vin()
 

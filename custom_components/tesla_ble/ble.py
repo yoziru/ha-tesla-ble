@@ -121,7 +121,7 @@ class TeslaBleTransport:
             await client.disconnect()
 
     def _write_chunk_size(self) -> int:
-        #Prefer negotiated ATT MTU payload; fall back to the safe default.
+        # Prefer negotiated ATT MTU payload; fall back to the safe default.
         client = self._client
         if client is None:
             return WRITE_CHUNK_SIZE

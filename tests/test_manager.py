@@ -30,6 +30,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry, async_
 from custom_components.tesla_ble import ble as ble_module
 from custom_components.tesla_ble import manager as manager_module
 from custom_components.tesla_ble.const import CONF_ADDRESS, CONF_PAIR_ON_SETUP, CONF_ROLE, CONF_VIN, DOMAIN
+from custom_components.tesla_ble.manager import RSSI_SAMPLE_SECONDS
 from custom_components.tesla_ble.update import TeslaFirmwareUpdate
 
 VIN = "5YJ30123456789ABC"
@@ -1933,6 +1934,26 @@ async def test_diagnostics_redact_identifiers(hass, sim, monkeypatch, hass_stora
     assert diagnostics["entry"]["data"]["vin"] == "**REDACTED**"
     assert diagnostics["entry"]["data"]["address"] == "**REDACTED**"
     assert diagnostics["connection"]["address"] == "**REDACTED**"
+
+
+async def test_signal_jitter_is_sampled_not_recorded_each_tick(hass, sim, monkeypatch, hass_storage):
+    from homeassistant.components import bluetooth
+
+    entry, _ = await setup_entry(hass, sim, monkeypatch, hass_storage)
+    manager = entry.runtime_data
+    advert = SimpleNamespace(rssi=-60, time=time.monotonic())
+    monkeypatch.setattr(bluetooth, "async_last_service_info", lambda *a, **kw: advert)
+    manager.rssi, manager._rssi_at = None, 0.0
+    manager._update_rssi()
+    advert.rssi = -62
+    manager._update_rssi()
+    assert manager.rssi == -60
+    manager._rssi_at -= RSSI_SAMPLE_SECONDS
+    manager._update_rssi()
+    assert manager.rssi == -62
+    advert.time -= 3600  # gone: reported at once, not after the sample interval
+    manager._update_rssi()
+    assert manager.rssi is None
 
 
 async def test_unchanged_tracker_is_not_rewritten_on_ticks(hass, sim, monkeypatch, hass_storage):

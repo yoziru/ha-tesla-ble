@@ -69,6 +69,8 @@ AC_ENERGY_MAX_GAP_SECONDS = 300
 # Advert RSSI is only meaningful for a few minutes; stale history from
 # habluetooth must not look like the vehicle is still nearby.
 RSSI_MAX_AGE_SECONDS = 300
+# Signal strength jitters on every advert; each published value is a recorder row.
+RSSI_SAMPLE_SECONDS = 30
 
 # Presence is not activity. A proven return gets a short, non-renewable probe
 # window; reconnects/reloads share a persisted cooldown, even if probes fail.
@@ -146,6 +148,7 @@ class TeslaBLEManager:
         self.last_command: str | None = None
         self.connected = False
         self.rssi: int | None = None
+        self._rssi_at = 0.0
         self.polling = True
         self.capabilities: set[str] = set()
 
@@ -813,8 +816,11 @@ class TeslaBLEManager:
         if info is not None and time.monotonic() - info.time > RSSI_MAX_AGE_SECONDS:
             info = None  # stale advert: the vehicle is out of range
         rssi = info.rssi if info is not None else None
-        if rssi != self.rssi:
+        # Appearing and disappearing are immediate; only jitter is sampled.
+        sampled = time.monotonic() - self._rssi_at >= RSSI_SAMPLE_SECONDS
+        if rssi != self.rssi and (rssi is None or self.rssi is None or sampled):
             self.rssi = rssi
+            self._rssi_at = time.monotonic()
             self._notify()
         now = time.monotonic()
         if not self.reachable:

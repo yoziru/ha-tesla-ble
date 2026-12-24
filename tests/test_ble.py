@@ -137,6 +137,7 @@ async def test_old_client_callbacks_cannot_disrupt_new_link(hass, monkeypatch):
     assert b"".join(new.chunks) == b"new frame"
     await link.disconnect()
 
+
 async def test_write_chunk_size_uses_negotiated_mtu(hass, monkeypatch):
     client = Client()
     client.mtu_size = 185  # payload = 182

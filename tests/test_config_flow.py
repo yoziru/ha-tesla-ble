@@ -221,6 +221,17 @@ async def test_bluetooth_discovery_flow_can_be_ignored(hass, settled_advert) -> 
     assert flow["context"].get("unique_id") == ADDRESS
 
 
+async def test_ignored_discovery_stays_ignored(hass, settled_advert) -> None:
+    MockConfigEntry(domain=DOMAIN, source=config_entries.SOURCE_IGNORE, data={}, unique_id=ADDRESS).add_to_hass(hass)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_BLUETOOTH},
+        data=_discovered(ADDRESS, ADVERTISED),
+    )
+    assert result["type"] == data_entry_flow.FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+
 async def test_bluetooth_discovery_ignores_passing_vehicle(hass, monkeypatch) -> None:
     """A car that only passes by must not create a setup flow."""
     monkeypatch.setattr(config_flow_module, "DISCOVERY_SETTLE_INTERVAL", 0)

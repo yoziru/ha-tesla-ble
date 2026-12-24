@@ -1954,3 +1954,12 @@ async def test_signal_jitter_is_sampled_not_recorded_each_tick(hass, sim, monkey
     advert.time -= 3600  # gone: reported at once, not after the sample interval
     manager._update_rssi()
     assert manager.rssi is None
+
+
+async def test_unchanged_tracker_is_not_rewritten_on_ticks(hass, sim, monkeypatch, hass_storage):
+    entry, _ = await setup_entry(hass, sim, monkeypatch, hass_storage)
+    await settle(hass)
+    entity_id = er.async_get(hass).async_get_entity_id("device_tracker", DOMAIN, f"{VIN}_tracker")
+    before = hass.states.get(entity_id).last_updated
+    entry.runtime_data._notify()
+    assert hass.states.get(entity_id).last_updated == before

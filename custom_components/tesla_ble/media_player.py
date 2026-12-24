@@ -1,11 +1,13 @@
 """Media player entity: the car's audio, as reported over Bluetooth.
 
-The car has a single play/pause toggle, so play and pause decide from the
-reported playback status whether to send it. There is no command to choose a
+The car has a single play/pause toggle, so play and pause read the playback
+status from the car to decide whether to send it. There is no command to choose a
 source; the current one is shown read-only.
 """
 
 from __future__ import annotations
+
+import asyncio
 
 from homeassistant.components.media_player import (
     MediaPlayerDeviceClass,
@@ -94,6 +96,7 @@ class TeslaMediaPlayer(TeslaBLEEntity, MediaPlayerEntity):
 
     def __init__(self, manager: TeslaBLEManager) -> None:
         super().__init__(manager, "media_player", MEDIA_STATE)
+        self._playback_lock = asyncio.Lock()
         self._attr_supported_features = CONTROL_FEATURES if manager.can_control_vehicle else MediaPlayerEntityFeature(0)
 
     async def async_added_to_hass(self) -> None:
@@ -132,20 +135,22 @@ class TeslaMediaPlayer(TeslaBLEEntity, MediaPlayerEntity):
         return self.manager.media_state.get("now_playing_artist") or None
 
     async def _async_playback_status(self) -> int | None:
-        """The playback status, read again first if the last reading is old."""
-        if not self.manager.state_fresh(MEDIA_STATE):
-            await self.manager.async_read_media_state()
+        """Read the playback status now; someone in the car may just have changed it."""
+        await self.manager.async_read_media_state()
         return self.manager.media_state.get("media_playback_status")
 
     async def async_media_play(self) -> None:
-        # A sleeping car is not playing; the toggle wakes it and starts audio.
-        if self.manager.vehicle_status.get("asleep") is True or await self._async_playback_status() != PLAYING:
-            await self.manager.async_media_toggle_playback()
+        # The lock makes a second press read after the first one's toggle.
+        async with self._playback_lock:
+            # A sleeping car is not playing; the toggle wakes it and starts audio.
+            if self.manager.vehicle_status.get("asleep") is True or await self._async_playback_status() != PLAYING:
+                await self.manager.async_media_toggle_playback()
 
     async def async_media_pause(self) -> None:
-        # Toggling anything but known playback could start the audio instead.
-        if self.manager.vehicle_status.get("asleep") is not True and await self._async_playback_status() == PLAYING:
-            await self.manager.async_media_toggle_playback()
+        async with self._playback_lock:
+            # Toggling anything but known playback could start the audio instead.
+            if self.manager.vehicle_status.get("asleep") is not True and await self._async_playback_status() == PLAYING:
+                await self.manager.async_media_toggle_playback()
 
     async def async_media_next_track(self) -> None:
         await self.manager.async_media_next_track()

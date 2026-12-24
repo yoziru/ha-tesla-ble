@@ -60,7 +60,7 @@ CHARGING_ACTIVE_STATES = ("Charging", "Starting")
 # Absolute volume commands accept 0-10 (vehicle-command SetVolume); the car may
 # report a slightly higher audio_volume_max.
 MEDIA_VOLUME_COMMAND_MAX = 10.0
-# How long play/pause waits for a fresh media reading before deciding.
+# How long play/pause waits for the car's media reading before deciding.
 MEDIA_READ_TIMEOUT_SECONDS = 20
 PAIR_CONFIRMED_TEXT = "Pair: ok (confirmed by the vehicle)"
 # HA's total_increasing statistics only treat a drop below 90% of the previous
@@ -1049,16 +1049,16 @@ class TeslaBLEManager:
         self, name: str, *, refresh_media: bool = False
     ) -> Callable[[tesla_ble.CommandResult], None]:
         def callback(result: tesla_ble.CommandResult) -> None:
+            if refresh_media and (result.success or result.may_have_succeeded):
+                # The last reading may no longer describe the car.
+                self._state_received_at.pop(MEDIA_STATE, None)
+                if self._media_reads_enabled:
+                    # Read the result back on the next tick, not from inside the library's callback.
+                    self._media_refresh_pending = True
             if result.success:
                 text = f"{name}: ok"
                 if name not in ("Pair", "Regenerate Key"):
                     self._record_genuine_activity()
-                if refresh_media:
-                    # The reading no longer describes the car; play/pause must read again.
-                    self._state_received_at.pop(MEDIA_STATE, None)
-                    if self._media_reads_enabled:
-                        # Read the result back on the next tick, not from inside the library's callback.
-                        self._media_refresh_pending = True
             elif result.skipped:
                 text = f"{name}: skipped"
             else:

@@ -197,8 +197,8 @@ gets stale.
 - **Media** reads the car's audio state with each automatic infotainment poll,
   so it follows the same no-wake cadence and is not live; a media command reads
   it back, even while polling is paused. Disable the entity to skip these reads.
-  The car has one play/pause toggle: play and pause send it only when a current
-  reading says it is needed, reading the car first if the last one is old.
+  The car has one play/pause toggle: play and pause first read the car, and send
+  it only when needed.
   The car refuses media commands while nobody is inside (they fail with
   "only while someone is inside"); readings work either way. There is no
   command to change the source. Volume commands accept 0–10,

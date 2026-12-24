@@ -7,6 +7,7 @@ callback and commands are checked at the library call they make.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from types import SimpleNamespace
 
@@ -48,6 +49,17 @@ class RecordingVehicle:
             self.calls.append((name, args[:-1]))  # the last argument is the result callback
 
         return call
+
+
+def answer_media_reads(manager, monkeypatch, playback) -> None:
+    """Answer direct media reads with the status playback() gives when each one is sent."""
+
+    async def read():
+        status = playback()
+        await asyncio.sleep(0)  # like the real read, let other calls run before the answer
+        manager._on_media_state({**PLAYING, "media_playback_status": status})
+
+    monkeypatch.setattr(manager, "async_read_media_state", read)
 
 
 def record_commands(manager, monkeypatch) -> RecordingVehicle:
@@ -168,6 +180,7 @@ async def test_media_commands(hass, sim, monkeypatch, hass_storage, service, dat
         manager.vehicle_status = {**manager.vehicle_status, "asleep": True}
         playback = 1
     manager._on_media_state({**PLAYING, "media_playback_status": playback})
+    answer_media_reads(manager, monkeypatch, lambda: playback)
     vehicle = record_commands(manager, monkeypatch)
 
     await hass.services.async_call("media_player", service, {"entity_id": media_entity_id(hass), **data}, blocking=True)
@@ -175,7 +188,9 @@ async def test_media_commands(hass, sim, monkeypatch, hass_storage, service, dat
 
 
 @pytest.mark.parametrize("polling", [True, False])
-async def test_successful_media_command_reads_state_back(hass, sim, monkeypatch, hass_storage, polling):
+@pytest.mark.parametrize("success", [True, False], ids=["success", "outcome_unknown"])
+async def test_media_command_reads_state_back(hass, sim, monkeypatch, hass_storage, polling, success):
+    """Also after a failure that may have reached the car."""
     entry, _ = await setup_entry(hass, sim, monkeypatch, hass_storage)
     manager = entry.runtime_data
     await settle_until(hass, lambda: MEDIA_STATE in manager.state_observed_at)
@@ -184,33 +199,47 @@ async def test_successful_media_command_reads_state_back(hass, sim, monkeypatch,
     manager._on_media_state(dict(PLAYING))
     manager._poll_policy.on_poll(monotonic_ms())  # no infotainment poll (which also reads media) for a while
 
-    result = SimpleNamespace(success=True, skipped=False, error_message="", may_have_succeeded=False)
+    result = SimpleNamespace(
+        success=success, skipped=False, error_message="" if success else "Timed out", may_have_succeeded=not success
+    )
     manager._make_result_callback("Lock")(result)
     await settle(hass, 4)
     assert manager.media_state == PLAYING  # an ordinary command does not read media
     assert manager.state_fresh(MEDIA_STATE)
 
-    # Read back even while polling is paused; until then play/pause must not trust the old reading.
+    # Read back even while polling is paused; until then the old reading is not current.
     manager._make_result_callback("Media Play/Pause", refresh_media=True)(result)
     assert not manager.state_fresh(MEDIA_STATE)
     await settle_until(hass, lambda: manager.media_state == {})  # the simulated car reports no media
     assert manager.state_fresh(MEDIA_STATE)
 
 
-async def test_play_and_pause_read_an_old_status_first(hass, sim, monkeypatch, hass_storage):
+async def test_pause_reads_the_car_even_if_the_last_reading_is_fresh(hass, sim, monkeypatch, hass_storage):
     entry, _ = await setup_entry(hass, sim, monkeypatch, hass_storage)
     manager = entry.runtime_data
     await settle_until(hass, lambda: MEDIA_STATE in manager.state_observed_at)
     await settle_until(hass, lambda: manager._vehicle.pending_command_count == 0)
     manager._on_media_state(dict(PLAYING))
-    manager._state_received_at[MEDIA_STATE] -= 3600
+    assert manager.state_fresh(MEDIA_STATE)
     vehicle = record_commands(manager, monkeypatch)
 
-    # The old reading says playing; the car (simulated) now reports nothing playing.
+    # The last reading says playing; the car (simulated) now reports nothing playing.
     await hass.services.async_call("media_player", "media_pause", {"entity_id": media_entity_id(hass)}, blocking=True)
     assert vehicle.calls == []
     assert manager.media_state == {}
     assert manager.state_fresh(MEDIA_STATE)
+
+
+async def test_pressing_pause_twice_does_not_restart_the_audio(hass, sim, monkeypatch, hass_storage):
+    entry, _ = await setup_entry(hass, sim, monkeypatch, hass_storage)
+    manager = entry.runtime_data
+    await settle_until(hass, lambda: MEDIA_STATE in manager.state_observed_at)
+    vehicle = record_commands(manager, monkeypatch)
+    answer_media_reads(manager, monkeypatch, lambda: 2 if vehicle.calls else 1)  # the first toggle pauses it
+
+    pause = ("media_player", "media_pause", {"entity_id": media_entity_id(hass)})
+    await asyncio.gather(*(hass.services.async_call(*pause, blocking=True) for _ in range(2)))
+    assert vehicle.calls == [("media_toggle_playback", ())]
 
 
 async def test_media_command_refused_while_nobody_is_inside(hass, sim, monkeypatch, hass_storage):

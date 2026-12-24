@@ -77,7 +77,8 @@ PROBE_WINDOW_SECONDS = 180
 REFRESH_COOLDOWN_SECONDS = 660
 
 # Infotainment data arrives on the current poll cadence; the vehicle status
-# arrives from VCSEC, and update state only refreshes on demand.
+# arrives from VCSEC, and update state only refreshes on demand. Precondition
+# schedules ride along with an infotainment poll once per sleep-timeout window.
 INFOTAINMENT_STATES = (
     "charge_state",
     "climate_state",
@@ -85,7 +86,9 @@ INFOTAINMENT_STATES = (
     "drive_state",
     "tire_pressure_state",
 )
-TELEMETRY_STATES = ("vehicle_status", "software_update_state", *INFOTAINMENT_STATES)
+TELEMETRY_STATES = ("vehicle_status", "software_update_state", "precondition_schedule_state", *INFOTAINMENT_STATES)
+# Upper bound for a schedule command's reply; the library times out its own steps sooner.
+PRECONDITION_COMMAND_TIMEOUT = 90.0
 POLL_STATE_NAMES = {
     "VCSEC Poll": "vehicle_status",
     "Charge State Poll": "charge_state",
@@ -94,6 +97,7 @@ POLL_STATE_NAMES = {
     "Closures State Poll": "closures_state",
     "Tire Pressure Poll": "tire_pressure_state",
     "Software Update Poll": "software_update_state",
+    "Precondition Schedule Poll": "precondition_schedule_state",
 }
 
 
@@ -143,6 +147,9 @@ class TeslaBLEManager:
         self.closures_state: dict[str, Any] = {}
         self.tire_pressure_state: dict[str, Any] = {}
         self.software_update_state: dict[str, Any] = {}
+        self.precondition_schedule_state: dict[str, Any] = {}
+        self._precondition_waiters: list[asyncio.Future[None]] = []
+        self._next_precondition_poll = 0.0
         self.last_command: str | None = None
         self.connected = False
         self.rssi: int | None = None
@@ -297,6 +304,7 @@ class TeslaBLEManager:
         self._vehicle.set_tire_pressure_state_callback(self._on_tire_pressure_state)
         self._vehicle.set_closures_state_callback(self._on_closures_state)
         self._vehicle.set_software_update_state_callback(self._on_software_update_state)
+        self._vehicle.set_precondition_schedule_state_callback(self._on_precondition_schedule_state)
         self._vehicle.set_key_not_paired_callback(self._on_key_not_paired)
         self._vehicle.set_poll_result_callback(self._on_poll_result)
 
@@ -465,7 +473,7 @@ class TeslaBLEManager:
             return status_fresh
         if not status_fresh:
             return False
-        if state in INFOTAINMENT_STATES:
+        if state in INFOTAINMENT_STATES or state == "precondition_schedule_state":
             # Keep the last observation visible, but do not advertise a group
             # that has never been read. A sleeping car may still show cached data.
             return bool(self.vehicle_status.get("asleep", False)) or state in self.state_observed_at
@@ -608,6 +616,8 @@ class TeslaBLEManager:
                 error=result.error_message,
                 completed_at=dt_util.utcnow().isoformat(),
             )
+            if state == "precondition_schedule_state" and not result.success:
+                self._fail_precondition_waiters(result.error_message or result.outcome)
 
     def _on_charge_state(self, state: dict[str, Any]) -> None:
         session_energy = state.get("charge_energy_added")
@@ -712,6 +722,22 @@ class TeslaBLEManager:
     def _on_software_update_state(self, state: dict[str, Any]) -> None:
         self.software_update_state = state
         self._received_state("software_update_state")
+
+    def _fail_precondition_waiters(self, reason: str) -> None:
+        waiters, self._precondition_waiters = self._precondition_waiters, []
+        for waiter in waiters:
+            if not waiter.done():
+                waiter.set_exception(
+                    HomeAssistantError(f"Could not read the vehicle's precondition schedules: {reason}")
+                )
+
+    def _on_precondition_schedule_state(self, state: dict[str, Any]) -> None:
+        self.precondition_schedule_state = state
+        self._received_state("precondition_schedule_state")
+        waiters, self._precondition_waiters = self._precondition_waiters, []
+        for waiter in waiters:
+            if not waiter.done():
+                waiter.set_result(None)
 
     def _on_notify(self, data: bytes) -> None:
         if self._stopped or self._vehicle is None or not self.connected:
@@ -929,6 +955,11 @@ class TeslaBLEManager:
             self._poll_attempts.update({state: {"outcome": "pending"} for state in INFOTAINMENT_STATES})
             self._vehicle.infotainment_poll(tesla_ble.WakePolicy.NO_WAKE_SKIP)
             self._poll_policy.on_poll(now_ms)
+            if now >= self._next_precondition_poll:
+                # Schedules change rarely; read them once per sleep-timeout window.
+                self._poll_attempts["precondition_schedule_state"] = {"outcome": "pending"}
+                self._vehicle.precondition_schedule_state_poll(tesla_ble.WakePolicy.NO_WAKE_SKIP)
+                self._next_precondition_poll = now + self._poll_policy.sleep_timeout_ms / 1000
         self._refresh_pending = False
         await self._transport.async_flush()
 
@@ -1013,6 +1044,79 @@ class TeslaBLEManager:
             action(self._make_result_callback(name))
             await self._transport.async_flush()
 
+    async def _async_command_and_wait(self, name: str, action: Callable[[Callable], None]) -> None:
+        """Run a vehicle-controls command and raise unless the vehicle confirms it."""
+        future: asyncio.Future[tesla_ble.CommandResult] = asyncio.get_running_loop().create_future()
+
+        def start(callback: Callable[[tesla_ble.CommandResult], None]) -> None:
+            def done(result: tesla_ble.CommandResult) -> None:
+                callback(result)
+                if not future.done():
+                    future.set_result(result)
+
+            action(done)
+
+        await self.async_command(name, start)
+        try:
+            result = await asyncio.wait_for(future, PRECONDITION_COMMAND_TIMEOUT)
+        except TimeoutError as err:
+            raise HomeAssistantError(f"{name}: the vehicle did not answer") from err
+        if not result.success:
+            raise HomeAssistantError(self.last_command or f"{name}: failed")
+
+    async def _async_read_precondition_schedules(self) -> None:
+        """Read the schedules back after a change; the command has already woken the car."""
+        waiter: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        self._precondition_waiters.append(waiter)
+        try:
+            async with self._work():
+                await self._async_ensure_connected()
+                self._last_activity = time.monotonic()
+                self._poll_attempts["precondition_schedule_state"] = {"outcome": "pending"}
+                self._vehicle.precondition_schedule_state_poll(tesla_ble.WakePolicy.WAKE_IF_NEEDED)
+                await self._transport.async_flush()
+            await asyncio.wait_for(waiter, PRECONDITION_COMMAND_TIMEOUT)
+        except TimeoutError as err:
+            raise HomeAssistantError("The vehicle did not report its precondition schedules") from err
+        finally:
+            if waiter in self._precondition_waiters:
+                self._precondition_waiters.remove(waiter)
+
+    async def async_set_precondition_schedule(
+        self,
+        *,
+        schedule_id: int,
+        days_of_week: int,
+        precondition_time: int,
+        latitude: float,
+        longitude: float,
+        one_time: bool,
+        enabled: bool,
+    ) -> None:
+        """Add a precondition schedule, or replace the one with the same id, then read the list back."""
+        await self._async_command_and_wait(
+            "Set Precondition Schedule",
+            lambda cb: self._vehicle.add_precondition_schedule(
+                schedule_id,
+                days_of_week,
+                precondition_time,
+                latitude,
+                longitude,
+                one_time=one_time,
+                enabled=enabled,
+                on_complete=cb,
+            ),
+        )
+        await self._async_read_precondition_schedules()
+
+    async def async_remove_precondition_schedule(self, schedule_id: int) -> None:
+        """Remove a precondition schedule, then read the list back."""
+        await self._async_command_and_wait(
+            "Remove Precondition Schedule",
+            lambda cb: self._vehicle.remove_precondition_schedule(schedule_id, on_complete=cb),
+        )
+        await self._async_read_precondition_schedules()
+
     async def async_pair(self) -> None:
         """Send the whitelist-add request; tap a key card on the console next."""
         async with self._work():
@@ -1047,6 +1151,8 @@ class TeslaBLEManager:
             wake_policy = tesla_ble.WakePolicy.WAKE_IF_NEEDED if self.can_wake else tesla_ble.WakePolicy.NO_WAKE_SKIP
             self._vehicle.infotainment_poll(wake_policy)
             self._vehicle.software_update_poll(wake_policy)
+            self._vehicle.precondition_schedule_state_poll(wake_policy)
+            self._next_precondition_poll = time.monotonic() + self._poll_policy.sleep_timeout_ms / 1000
             self._poll_policy.on_poll(monotonic_ms())
             self._refresh_pending = False
             self._next_vcsec_poll = time.monotonic() + self.vcsec_poll_interval

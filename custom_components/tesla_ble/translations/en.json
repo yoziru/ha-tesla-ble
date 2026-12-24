@@ -198,6 +198,7 @@
       }
     },
     "sensor": {
+      "next_precondition": {"name": "Next precondition"},
       "key_access": {"name": "Configured key access"},
       "charge_limit": {"name": "Charge limit"},
       "charging_amps": {"name": "Charging amps"},

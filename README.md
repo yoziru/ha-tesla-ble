@@ -13,6 +13,8 @@ near the car. No custom ESPHome vehicle component is required.
   odometer, doors, locks, sleep state, estimated AC Energy, and battery Energy added.
 - **Controls:** locks, charging, charge limit/current, climate, fitted seat
   heating/cooling, trunk/frunk, charge port, windows, lights, and horn.
+- **Precondition schedules:** see the next scheduled cabin warm-up and add or
+  remove schedules from automations.
 - **Bluetooth presence:** know when the car is nearby—not GPS tracking.
 - **Auto-discovery:** nearby cars appear in HA, ready to add and pair.
 - **Sleep-friendly polling:** automatic updates do not deliberately wake the car.
@@ -178,6 +180,34 @@ Use the **Polling** switch to pause updates—not HA's generic **Enable polling
 for changes** option. Force refresh and controls still work while paused.
 Pausing does not freeze availability: live readings still expire when status
 gets stale.
+
+### Precondition schedules
+
+**Next precondition** shows when the cabin will next be ready, from the
+schedules on the Tesla app's **Schedule** screen; its `schedules` attribute
+lists all of them. Schedules are read with the no-wake polls, at most once per
+sleep-timeout window, and by **Force refresh vehicle data**.
+
+`tesla_ble.set_precondition_schedule` adds a schedule, or replaces the one with
+the same `schedule_id`; `tesla_ble.remove_precondition_schedule` removes one.
+Both need **Vehicle controls**. They read the list back and return whether the
+car confirmed the change, with its schedules:
+
+```yaml
+action: tesla_ble.set_precondition_schedule
+target:
+  entity_id: sensor.my_tesla_next_precondition
+data:
+  time: "07:30"
+  days: [mon, tue, wed, thu, fri]
+response_variable: result
+```
+
+`time` is when the cabin should be ready. The car starts earlier on its own,
+then holds the temperature, using its current climate settings. Without
+`latitude` and `longitude`, the schedule uses the Home Assistant home location.
+Reading the list can fail once the car holds more than about 15 schedules,
+because the reply no longer fits the library's message buffer.
 
 ### Useful limitations
 

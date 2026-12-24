@@ -136,3 +136,40 @@ async def test_old_client_callbacks_cannot_disrupt_new_link(hass, monkeypatch):
     await link.async_flush()
     assert b"".join(new.chunks) == b"new frame"
     await link.disconnect()
+
+
+async def test_write_chunk_size_uses_negotiated_mtu(hass, monkeypatch):
+    client = Client()
+    client.mtu_size = 185  # payload = 182
+    link, _ = transport(hass, monkeypatch, client)
+    await link.connect()
+    frame = bytes(range(200))
+    link.queue_write(frame)
+    await link.async_flush()
+    assert b"".join(client.chunks) == frame
+    assert all(len(chunk) <= 182 for chunk in client.chunks)
+    assert max(len(chunk) for chunk in client.chunks) == 182
+    await link.disconnect()
+
+
+async def test_write_chunk_size_falls_back_when_mtu_unknown(hass, monkeypatch):
+    client = Client()  # no mtu_size attribute
+    link, _ = transport(hass, monkeypatch, client)
+    await link.connect()
+    assert link._write_chunk_size() == ble.WRITE_CHUNK_SIZE
+    frame = bytes(range(50))
+    link.queue_write(frame)
+    await link.async_flush()
+    assert b"".join(client.chunks) == frame
+    assert all(len(chunk) <= ble.WRITE_CHUNK_SIZE for chunk in client.chunks)
+    await link.disconnect()
+
+
+async def test_write_chunk_size_falls_back_for_invalid_mtu(hass, monkeypatch):
+    client = Client()
+    link, _ = transport(hass, monkeypatch, client)
+    await link.connect()
+    for bad in (None, 0, 3, "185"):
+        client.mtu_size = bad
+        assert link._write_chunk_size() == ble.WRITE_CHUNK_SIZE
+    await link.disconnect()

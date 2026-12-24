@@ -179,6 +179,11 @@ BINARY_SENSOR_DESCRIPTIONS: tuple[TeslaBinarySensorDescription, ...] = (
 
 READ_ONLY_DESCRIPTIONS: tuple[TeslaBinarySensorDescription, ...] = (
     TeslaBinarySensorDescription(
+        key="climate",
+        state="climate_state",
+        value_fn=lambda m: m.climate_state.get("is_climate_on"),
+    ),
+    TeslaBinarySensorDescription(
         key="doors_lock",
         value_fn=lambda m: None if m.vehicle_status.get("locked") is None else not m.vehicle_status["locked"],
         device_class=BinarySensorDeviceClass.LOCK,

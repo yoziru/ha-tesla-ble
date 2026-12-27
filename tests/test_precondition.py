@@ -20,7 +20,8 @@ from test_manager import VIN, settle_until, setup_entry, state_of
 from custom_components.tesla_ble import manager as manager_module
 from custom_components.tesla_ble.const import DOMAIN
 from custom_components.tesla_ble.diagnostics import async_get_config_entry_diagnostics
-from custom_components.tesla_ble.precondition import days_to_mask, mask_to_days, next_occurrence
+from custom_components.tesla_ble.precondition import days_to_mask, mask_to_days
+from custom_components.tesla_ble.schedules import next_occurrence, next_ready, pin_one_time_schedules
 
 SENSOR = f"{VIN}_sensor_next_precondition"
 
@@ -54,11 +55,11 @@ class RecordingVehicle:
             on_complete(self.command_result)
 
 
-def failed(message: str) -> SimpleNamespace:
+def failed(message: str, *, may_have_succeeded: bool = False) -> SimpleNamespace:
     return SimpleNamespace(
         success=False,
         skipped=False,
-        may_have_succeeded=False,
+        may_have_succeeded=may_have_succeeded,
         error_message=message,
         outcome="FAILURE",
         terminal_reason="ERROR",
@@ -188,6 +189,102 @@ async def test_set_and_remove_round_trip(hass: HomeAssistant, sim, monkeypatch, 
     assert state_of(hass, "sensor", f"{VIN}_sensor_last_command") == "Remove Precondition Schedule: ok"
 
 
+async def test_one_time_schedule_does_not_move_to_the_next_week(hass: HomeAssistant):
+    """The car may keep a one-time schedule enabled after it ran; it still only stands for one time."""
+    await hass.config.async_set_time_zone("America/New_York")
+    tz = ZoneInfo("America/New_York")
+    thursday, ready_by, after = (
+        datetime(2026, 3, 5, 21, 0, tzinfo=tz),
+        datetime(2026, 3, 6, 6, 30, tzinfo=tz),
+        datetime(2026, 3, 6, 15, 0, tzinfo=tz),
+    )
+    raw = {"id": 7, "days_of_week": days_to_mask(["fri"]), "precondition_time": 390, "one_time": True, "enabled": True}
+
+    pinned = pin_one_time_schedules([raw], [], thursday)
+    assert next_ready(pinned[0], thursday) == ready_by
+    assert next_ready(pinned[0], after) is None
+    # Later reads of the unchanged schedule keep the time it had.
+    pinned = pin_one_time_schedules([raw], pinned, after)
+    assert next_ready(pinned[0], after) is None
+
+    # A changed time, or enabling it again, is a new run.
+    [moved] = pin_one_time_schedules([{**raw, "precondition_time": 16 * 60}], pinned, after)
+    assert next_ready(moved, after) == datetime(2026, 3, 6, 16, 0, tzinfo=tz)
+    disabled = pin_one_time_schedules([{**raw, "enabled": False}], pinned, after)
+    assert next_ready(disabled[0], after) is None
+    [enabled] = pin_one_time_schedules([raw], disabled, after)
+    assert next_ready(enabled, after) == datetime(2026, 3, 13, 6, 30, tzinfo=tz)
+
+    # Weekly schedules carry on.
+    [weekly] = pin_one_time_schedules([{**raw, "one_time": False}], [], thursday)
+    assert next_ready(weekly, after) == datetime(2026, 3, 13, 6, 30, tzinfo=tz)
+
+
+async def test_passed_one_time_schedule_is_hidden_until_it_is_set_again(hass, sim, monkeypatch, hass_storage):
+    _entry, manager = await ready(hass, sim, monkeypatch, hass_storage)
+    entity_id = sensor_id(hass)
+    data = {"time": "06:30", "one_time": True}
+    schedule_id = (await call(hass, "set_precondition_schedule", data))["schedule_id"]
+    assert hass.states.get(entity_id).state != "unknown"
+
+    # Its time passes while the car keeps listing it as enabled.
+    manager.precondition_schedule_state["schedules"][0]["one_time_due"] = dt_util.utcnow().isoformat()
+    observed = manager.state_observed_at["precondition_schedule_state"]
+    await manager.async_force_update()
+    await settle_until(hass, lambda: manager.state_observed_at["precondition_schedule_state"] > observed)
+    assert hass.states.get(entity_id).attributes["schedules"][0]["enabled"] is True
+    assert hass.states.get(entity_id).state == "unknown"
+
+    # Setting the identical schedule again is a new run.
+    await call(hass, "set_precondition_schedule", {**data, "schedule_id": schedule_id})
+    assert dt_util.parse_datetime(hass.states.get(entity_id).state) > dt_util.utcnow()
+
+
+async def test_schedules_added_in_the_same_second_both_survive(hass, sim, monkeypatch, hass_storage):
+    _entry, manager = await ready(hass, sim, monkeypatch, hass_storage)
+    now = dt_util.utcnow()
+    with monkeypatch.context() as patch:
+        patch.setattr(manager_module.dt_util, "utcnow", lambda: now)
+        assert [manager.new_schedule_id() for _ in range(3)] == [int(now.timestamp()) + n for n in range(3)]
+
+    tasks = [
+        asyncio.create_task(
+            hass.services.async_call(
+                DOMAIN,
+                "set_precondition_schedule",
+                {"entity_id": sensor_id(hass), "time": at},
+                blocking=True,
+                return_response=True,
+            )
+        )
+        for at in ("06:30", "07:30")
+    ]
+    await settle_until(hass, lambda: all(task.done() for task in tasks))
+    responses = [task.result()[sensor_id(hass)] for task in tasks]
+    assert all(response["confirmed"] for response in responses)
+    assert len({response["schedule_id"] for response in responses}) == 2
+    schedules = hass.states.get(sensor_id(hass)).attributes["schedules"]
+    assert sorted(schedule["time"] for schedule in schedules) == ["06:30", "07:30"]
+
+
+@pytest.mark.parametrize("schedule_id", [0, 2**64])
+@pytest.mark.parametrize("service", ["set_precondition_schedule", "remove_precondition_schedule"])
+async def test_schedule_id_must_fit_the_car(hass, sim, monkeypatch, hass_storage, service, schedule_id):
+    await ready(hass, sim, monkeypatch, hass_storage)
+    data = {"entity_id": sensor_id(hass), "schedule_id": schedule_id}
+    if service == "set_precondition_schedule":
+        data["time"] = "06:30"
+    with pytest.raises(vol.Invalid, match="schedule_id"):
+        await hass.services.async_call(DOMAIN, service, data, blocking=True, return_response=True)
+
+
+async def test_largest_schedule_id_is_accepted(hass: HomeAssistant, sim, monkeypatch, hass_storage):
+    await ready(hass, sim, monkeypatch, hass_storage)
+    response = await call(hass, "set_precondition_schedule", {"time": "06:30", "schedule_id": 2**64 - 1})
+    assert response["confirmed"] is True
+    assert response["schedules"][0]["schedule_id"] == 2**64 - 1
+
+
 async def test_location_needs_both_coordinates(hass: HomeAssistant, sim, monkeypatch, hass_storage):
     await ready(hass, sim, monkeypatch, hass_storage)
     with pytest.raises(vol.Invalid, match="inclusion 'location'"):
@@ -235,13 +332,65 @@ async def test_failures_raise_instead_of_reporting_success(hass: HomeAssistant, 
     # Neither a command reply nor a schedule list ever arrives.
     monkeypatch.setattr(manager_module, "PRECONDITION_COMMAND_TIMEOUT", 0.05)
     vehicle.command_result = "silent"
-    with pytest.raises(HomeAssistantError, match="did not answer"):
+    with pytest.raises(HomeAssistantError, match=r"did not answer; outcome unknown\. Use schedule_id 1 to retry"):
         await manager.async_set_precondition_schedule(
             schedule_id=1, days_of_week=1, precondition_time=60, latitude=0, longitude=0, one_time=False, enabled=True
         )
     with pytest.raises(HomeAssistantError, match="did not report"):
         await manager._async_read_precondition_schedules()
     assert manager._precondition_waiters == []
+
+
+async def test_unknown_outcome_names_the_schedule_to_retry(hass, sim, monkeypatch, hass_storage):
+    """Without the id, retrying a change the car did apply would add a second schedule."""
+    _entry, manager = await ready(hass, sim, monkeypatch, hass_storage)
+    vehicle = manager._vehicle = RecordingVehicle(manager._vehicle)
+    monkeypatch.setattr(manager, "new_schedule_id", lambda: 1234)
+
+    vehicle.command_result = failed("Command step timeout", may_have_succeeded=True)
+    with pytest.raises(HomeAssistantError, match=r"outcome unknown\. Use schedule_id 1234 to retry"):
+        await call(hass, "set_precondition_schedule", {"time": "06:30"})
+
+    # Applied, but the read-back failed: the same advice holds.
+    vehicle.command_result = None
+    vehicle.answer_schedule_polls = False
+    task = asyncio.create_task(
+        manager.async_set_precondition_schedule(
+            schedule_id=5, days_of_week=1, precondition_time=60, latitude=0, longitude=0, one_time=False, enabled=True
+        )
+    )
+    await settle_until(hass, lambda: bool(vehicle.schedule_polls))
+    manager._on_poll_result("Precondition Schedule Poll", failed("RESPONSE_MTU_EXCEEDED"))
+    with pytest.raises(HomeAssistantError, match=r"accepted.*RESPONSE_MTU_EXCEEDED.*Use schedule_id 5 to retry"):
+        await task
+
+
+@pytest.mark.parametrize("waiting_for", ["command", "read-back"])
+async def test_unload_fails_a_pending_change(hass, sim, monkeypatch, hass_storage, waiting_for):
+    """Unloading must not leave the action waiting for a reply that can no longer arrive."""
+    entry, manager = await ready(hass, sim, monkeypatch, hass_storage)
+    vehicle = manager._vehicle = RecordingVehicle(manager._vehicle)
+    if waiting_for == "command":
+        vehicle.command_result = "silent"
+        pending, message = manager._command_waiters, "unloaded before the vehicle answered; outcome unknown"
+    else:
+        vehicle.answer_schedule_polls = False
+        pending, message = manager._precondition_waiters, "Tesla BLE was unloaded"
+    task = asyncio.create_task(
+        manager.async_set_precondition_schedule(
+            schedule_id=1, days_of_week=1, precondition_time=60, latitude=0, longitude=0, one_time=False, enabled=True
+        )
+    )
+    await settle_until(hass, lambda: bool(manager._command_waiters or manager._precondition_waiters))
+    if waiting_for == "read-back":
+        await settle_until(hass, lambda: bool(vehicle.schedule_polls))
+    assert pending
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    with pytest.raises(HomeAssistantError, match=message):
+        async with asyncio.timeout(2):
+            await task
+    assert not manager._command_waiters
+    assert not manager._precondition_waiters
 
 
 async def test_automatic_polling_reads_schedules_once_per_sleep_window(hass, sim, monkeypatch, hass_storage):

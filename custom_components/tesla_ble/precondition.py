@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime
 from datetime import time as dt_time
 from typing import Any
 
@@ -15,22 +15,26 @@ from homeassistant.util import dt as dt_util
 
 from .entity import TeslaBLEEntity
 from .manager import TeslaBLEManager
+from .schedules import next_ready
 
 STATE_KEY = "precondition_schedule_state"
 
 # The car's weekday mask: Sunday = bit 0 … Saturday = bit 6.
 DAYS = ("sun", "mon", "tue", "wed", "thu", "fri", "sat")
 
+# The car's schedule ids are uint64.
+SCHEDULE_ID = vol.All(vol.Coerce(int), vol.Range(min=1, max=2**64 - 1))
+
 SET_SCHEMA = {
     vol.Required("time"): cv.time,
     vol.Optional("days", default=list(DAYS)): vol.All(cv.ensure_list, [vol.In(DAYS)], vol.Length(min=1)),
     vol.Optional("one_time", default=False): cv.boolean,
     vol.Optional("enabled", default=True): cv.boolean,
-    vol.Optional("schedule_id"): vol.All(vol.Coerce(int), vol.Range(min=1)),
+    vol.Optional("schedule_id"): SCHEDULE_ID,
     vol.Inclusive("latitude", "location"): cv.latitude,
     vol.Inclusive("longitude", "location"): cv.longitude,
 }
-REMOVE_SCHEMA = {vol.Required("schedule_id"): vol.All(vol.Coerce(int), vol.Range(min=1))}
+REMOVE_SCHEMA = {vol.Required("schedule_id"): SCHEDULE_ID}
 
 
 def days_to_mask(days: list[str]) -> int:
@@ -39,24 +43,6 @@ def days_to_mask(days: list[str]) -> int:
 
 def mask_to_days(mask: int) -> list[str]:
     return [day for bit, day in enumerate(DAYS) if mask & (1 << bit)]
-
-
-def next_occurrence(schedule: dict[str, Any], now: datetime) -> datetime | None:
-    """Next local ready-by time of a schedule, from its weekday mask and minutes after midnight."""
-    minutes = schedule.get("precondition_time")
-    mask = schedule.get("days_of_week") or 0
-    if minutes is None or not 0 <= minutes < 24 * 60 or not mask & 0x7F:
-        return None
-    today = dt_util.as_local(now).date()
-    for offset in range(8):
-        day = today + timedelta(days=offset)
-        # date.weekday() starts at Monday = 0; the car's mask starts at Sunday.
-        if not mask & (1 << ((day.weekday() + 1) % 7)):
-            continue
-        at = dt_util.start_of_local_day(day).replace(hour=minutes // 60, minute=minutes % 60)
-        if at > now:
-            return at
-    return None
 
 
 def describe(schedule: dict[str, Any]) -> dict[str, Any]:
@@ -110,11 +96,7 @@ class TeslaNextPreconditionSensor(TeslaBLEEntity, SensorEntity):
     @property
     def native_value(self) -> datetime | None:
         now = dt_util.now()
-        times = [
-            at
-            for schedule in self._schedules
-            if schedule.get("enabled") and (at := next_occurrence(schedule, now)) is not None
-        ]
+        times = [at for schedule in self._schedules if (at := next_ready(schedule, now)) is not None]
         return min(times, default=None)
 
     @property
@@ -143,8 +125,7 @@ class TeslaNextPreconditionSensor(TeslaBLEEntity, SensorEntity):
         longitude: float | None = None,
     ) -> ServiceResponse:
         if schedule_id is None:
-            # The Tesla app uses creation time in epoch seconds as the id.
-            schedule_id = int(dt_util.utcnow().timestamp())
+            schedule_id = self.manager.new_schedule_id()
         if latitude is None or longitude is None:
             latitude, longitude = self.hass.config.latitude, self.hass.config.longitude
         await self.manager.async_set_precondition_schedule(

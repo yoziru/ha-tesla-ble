@@ -206,8 +206,16 @@ response_variable: result
 `time` is when the cabin should be ready. The car starts earlier on its own,
 then holds the temperature, using its current climate settings. Without
 `latitude` and `longitude`, the schedule uses the Home Assistant home location.
-Reading the list can fail once the car holds more than about 15 schedules,
-because the reply no longer fits the library's message buffer.
+A one-time schedule counts once: after its time has passed, the sensor ignores
+it even while the car still lists it as enabled.
+
+If an action fails with "outcome unknown", the car may still have applied the
+change. The error names the `schedule_id`; pass it when you retry, so the car
+replaces that schedule instead of adding a second one.
+
+The car limits the size of its replies, so reading the list can fail once it
+holds too many schedules. The estimate is about 25 when the car compresses the
+reply and about 12 when it does not.
 
 ### Useful limitations
 

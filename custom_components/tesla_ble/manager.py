@@ -44,6 +44,7 @@ from .const import (
     ROLE_LABELS,
     TICK_INTERVAL,
 )
+from .schedules import pin_one_time_schedules
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
@@ -115,6 +116,10 @@ def charger_power_w(state: dict[str, Any]) -> float | None:
     return reported * 1000 if isinstance(reported, (int, float)) and math.isfinite(reported) and reported >= 0 else None
 
 
+class OutcomeUnknownError(HomeAssistantError):
+    """A command was sent, but nothing shows whether the vehicle applied it."""
+
+
 class TeslaBLEManager:
     """Drives the C++ Vehicle state machine from the HA event loop."""
 
@@ -151,6 +156,8 @@ class TeslaBLEManager:
         self.software_update_state: dict[str, Any] = {}
         self.precondition_schedule_state: dict[str, Any] = {}
         self._precondition_waiters: list[asyncio.Future[None]] = []
+        self._command_waiters: set[asyncio.Future[None]] = set()
+        self._next_schedule_id = 0
         self._next_precondition_poll = 0.0
         self.last_command: str | None = None
         self.connected = False
@@ -349,6 +356,12 @@ class TeslaBLEManager:
         for task in pairing_tasks:
             task.cancel()
         await asyncio.gather(*tasks, *pairing_tasks, return_exceptions=True)
+        for command in self._command_waiters:
+            if not command.done():
+                command.set_exception(
+                    OutcomeUnknownError("Tesla BLE was unloaded before the vehicle answered; outcome unknown")
+                )
+        self._fail_precondition_waiters("Tesla BLE was unloaded")
         try:
             await self._async_disconnect()
             await self._store.async_flush()
@@ -735,7 +748,10 @@ class TeslaBLEManager:
                 )
 
     def _on_precondition_schedule_state(self, state: dict[str, Any]) -> None:
-        self.precondition_schedule_state = state
+        schedules = pin_one_time_schedules(
+            state.get("schedules") or [], self.precondition_schedule_state.get("schedules") or [], dt_util.utcnow()
+        )
+        self.precondition_schedule_state = {**state, "schedules": schedules}
         self._received_state("precondition_schedule_state")
         waiters, self._precondition_waiters = self._precondition_waiters, []
         for waiter in waiters:
@@ -1052,23 +1068,30 @@ class TeslaBLEManager:
 
     async def _async_command_and_wait(self, name: str, action: Callable[[Callable], None]) -> None:
         """Run a vehicle-controls command and raise unless the vehicle confirms it."""
-        future: asyncio.Future[tesla_ble.CommandResult] = asyncio.get_running_loop().create_future()
+        future: asyncio.Future[None] = asyncio.get_running_loop().create_future()
 
         def start(callback: Callable[[tesla_ble.CommandResult], None]) -> None:
             def done(result: tesla_ble.CommandResult) -> None:
                 callback(result)
-                if not future.done():
-                    future.set_result(result)
+                if future.done():
+                    return
+                if result.success:
+                    future.set_result(None)
+                    return
+                error = OutcomeUnknownError if result.may_have_succeeded else HomeAssistantError
+                future.set_exception(error(self.last_command or f"{name}: failed"))
 
             action(done)
 
-        await self.async_command(name, start)
+        self._command_waiters.add(future)
         try:
-            result = await asyncio.wait_for(future, PRECONDITION_COMMAND_TIMEOUT)
-        except TimeoutError as err:
-            raise HomeAssistantError(f"{name}: the vehicle did not answer") from err
-        if not result.success:
-            raise HomeAssistantError(self.last_command or f"{name}: failed")
+            await self.async_command(name, start)
+            try:
+                await asyncio.wait_for(future, PRECONDITION_COMMAND_TIMEOUT)
+            except TimeoutError as err:
+                raise OutcomeUnknownError(f"{name}: the vehicle did not answer; outcome unknown") from err
+        finally:
+            self._command_waiters.discard(future)
 
     async def _async_read_precondition_schedules(self) -> None:
         """Read the schedules back after a change; the command has already woken the car."""
@@ -1088,6 +1111,18 @@ class TeslaBLEManager:
             if waiter in self._precondition_waiters:
                 self._precondition_waiters.remove(waiter)
 
+    def new_schedule_id(self) -> int:
+        """Id for a new schedule: the current epoch second, as in the Tesla app, but never the same one twice."""
+        schedule_id = max(int(dt_util.utcnow().timestamp()), self._next_schedule_id)
+        self._next_schedule_id = schedule_id + 1
+        return schedule_id
+
+    def _unpin_one_time_schedule(self, schedule_id: int) -> None:
+        """A schedule that was set again gets a new ready-by time, even if nothing in it changed."""
+        for schedule in self.precondition_schedule_state.get("schedules") or []:
+            if schedule.get("id") == schedule_id:
+                schedule.pop("one_time_due", None)
+
     async def async_set_precondition_schedule(
         self,
         *,
@@ -1100,20 +1135,30 @@ class TeslaBLEManager:
         enabled: bool,
     ) -> None:
         """Add a precondition schedule, or replace the one with the same id, then read the list back."""
-        await self._async_command_and_wait(
-            "Set Precondition Schedule",
-            lambda cb: self._vehicle.add_precondition_schedule(
-                schedule_id,
-                days_of_week,
-                precondition_time,
-                latitude,
-                longitude,
-                one_time=one_time,
-                enabled=enabled,
-                on_complete=cb,
-            ),
-        )
-        await self._async_read_precondition_schedules()
+        # A retry with the same id replaces the schedule; without it, it could add a second one.
+        retry = f"Use schedule_id {schedule_id} to retry without adding a second schedule"
+        try:
+            await self._async_command_and_wait(
+                "Set Precondition Schedule",
+                lambda cb: self._vehicle.add_precondition_schedule(
+                    schedule_id,
+                    days_of_week,
+                    precondition_time,
+                    latitude,
+                    longitude,
+                    one_time=one_time,
+                    enabled=enabled,
+                    on_complete=cb,
+                ),
+            )
+        except OutcomeUnknownError as err:
+            self._unpin_one_time_schedule(schedule_id)
+            raise HomeAssistantError(f"{err}. {retry}") from err
+        self._unpin_one_time_schedule(schedule_id)
+        try:
+            await self._async_read_precondition_schedules()
+        except HomeAssistantError as err:
+            raise HomeAssistantError(f"The vehicle accepted the schedule, but: {err}. {retry}") from err
 
     async def async_remove_precondition_schedule(self, schedule_id: int) -> None:
         """Remove a precondition schedule, then read the list back."""

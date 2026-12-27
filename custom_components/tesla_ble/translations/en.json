@@ -82,6 +82,7 @@
   "entity": {
     "binary_sensor": {
       "pairing_required": {"name": "Pairing required"},
+      "climate": {"name": "Climate"},
       "doors_lock": {"name": "Doors lock"},
       "charge_port": {"name": "Charge port door"},
       "charge_port_latch": {"name": "Charge port latch"},

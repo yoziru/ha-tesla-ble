@@ -9,7 +9,8 @@
       "parking_brake": {"default": "mdi:parking"},
       "scheduled_charging": {"default": "mdi:calendar-clock"},
       "scheduled_departure": {"default": "mdi:calendar-arrow-right"},
-      "doors": {"default": "mdi:car-door"}
+      "doors": {"default": "mdi:car-door"},
+      "climate": {"default": "mdi:fan", "state": {"off": "mdi:fan-off"}}
     },
     "button": {
       "wake": {"default": "mdi:sleep-off"},

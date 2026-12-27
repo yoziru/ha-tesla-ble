@@ -32,7 +32,8 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: TeslaBL
                 "drive_state": manager.drive_state,
                 "closures_state": manager.closures_state,
                 "tire_pressure_state": manager.tire_pressure_state,
+                "media_state": manager.media_state,
             },
         },
-        {"vin", "address", "latitude", "longitude"},
+        {"vin", "address", "latitude", "longitude", "now_playing_title", "now_playing_artist"},
     )
